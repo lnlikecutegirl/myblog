@@ -7,6 +7,7 @@ import {
 	commentConfig,
 	friendsPageConfig,
 	getEnabledFriends,
+	profileConfig,
 	siteConfig,
 } from "@/config";
 import I18nKey from "@/i18n/i18nKey";
@@ -37,11 +38,29 @@ const isCommentEnabled =
 // 使用配置文件中的友链数据，按权重排序
 const items = getEnabledFriends();
 const allTags = [...new Set(items.flatMap((item) => item.tags || []))].sort();
+const tagCounts = new Map<string, number>();
+for (const item of items) {
+	for (const tag of item.tags || []) {
+		tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+	}
+}
 
 // 页面标题和描述
 const title = friendsPageConfig.title || i18n(I18nKey.friends);
 const description =
 	friendsPageConfig.description || i18n(I18nKey.friendsDescription);
+
+// 本站友链信息（用于一键复制交换友链）
+const siteOrigin = siteConfig.site_url.replace(/\/+$/, "");
+const myFriendInfo = [
+	{ label: "名称", value: profileConfig.name },
+	{ label: "地址", value: `${siteOrigin}/` },
+	{ label: "头像", value: `${siteOrigin}/assets/images/avatar.webp` },
+	{ label: "签名", value: profileConfig.bio || "" },
+];
+const myFriendInfoText = myFriendInfo
+	.map((info) => `${info.label}：${info.value}`)
+	.join("\n");
 ---
 
 <MainGridLayout title={title} description={description}>
@@ -62,115 +81,214 @@ const description =
         </div>
       </div>
 
-      <!-- 搜索框 -->
+      <!-- 友链数量统计 -->
+      <div class="friend-meta">
+        <span class="friend-count">
+          <Icon name="material-symbols:group-outline" class="friend-count-icon" />
+          <span data-count>共 {items.length} 位朋友</span>
+        </span>
+        {items.length > 0 && (
+          <span class="friend-meta-tip">按标签筛选，或点「随机串门」去逛逛</span>
+        )}
+      </div>
+
       {
         items.length > 0 && (
-          <friend-filter class="mb-6">
-            <div class="relative mb-3">
-              <Icon
-                name="material-symbols:search"
-                class="absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400 dark:text-neutral-500 text-lg pointer-events-none"
-              />
-              <input
-                type="text"
-                data-search
-                placeholder={i18n(I18nKey.searchFriends) || "搜索友链..."}
-                class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-(--line-divider) bg-transparent text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:border-(--primary) focus:ring-1 focus:ring-(--primary) outline-none transition-all duration-200 text-sm"
-              />
+          <friend-filter class="block">
+            {/* 搜索框 + 随机串门 */}
+            <div class="friend-toolbar">
+              <div class="friend-search">
+                <Icon
+                  name="material-symbols:search"
+                  class="friend-search-icon"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  data-search
+                  placeholder={i18n(I18nKey.searchFriends) || "搜索友链..."}
+                  aria-label={i18n(I18nKey.searchFriends) || "搜索友链..."}
+                  class="friend-search-input"
+                />
+              </div>
+              <button type="button" data-random class="friend-action-btn">
+                <Icon
+                  name="material-symbols:shuffle-rounded"
+                  class="friend-action-icon"
+                />
+                <span>随机串门</span>
+              </button>
             </div>
-            <div class="flex flex-wrap gap-2">
+
+            {/* 标签筛选 */}
+            <div class="friend-tag-list">
               <button
+                type="button"
                 data-tag="all"
-                class="category-pill px-3 py-1.5 rounded-full text-sm font-medium transition-colors duration-200"
                 data-active
+                class="category-pill px-3 py-1.5 rounded-full text-sm font-medium transition-colors duration-200"
               >
                 {i18n(I18nKey.all)}
+                <span class="pill-count">{items.length}</span>
               </button>
               {allTags.map((tag) => (
                 <button
+                  type="button"
                   data-tag={tag}
                   class="category-pill px-3 py-1.5 rounded-full text-sm font-medium transition-colors duration-200"
                 >
                   {tag}
+                  <span class="pill-count">{tagCounts.get(tag) || 0}</span>
                 </button>
               ))}
+            </div>
+
+            {/* 友链卡片 */}
+            <div class="friends-grid my-4">
+              {items.map((item) => (
+                <a
+                  href={item.siteurl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="friend-card group"
+                  data-tags={(item.tags || []).join(",")}
+                  data-search-text={[
+                    item.title,
+                    item.desc,
+                    item.group,
+                    item.siteurl,
+                    ...(item.tags || []),
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                    .toLowerCase()}
+                >
+                  <Icon
+                    name="material-symbols:arrow-outward-rounded"
+                    class="friend-link-icon"
+                    aria-hidden="true"
+                  />
+
+                  {/* 头像 */}
+                  <div class="friend-avatar">
+                    <img
+                      src={item.imgurl}
+                      alt={item.title}
+                      loading="lazy"
+                      decoding="async"
+                      class="friend-avatar-img"
+                    />
+                    {item.status && (
+                      <span
+                        class="friend-status"
+                        data-status={item.status}
+                        title={
+                          item.status === "ok"
+                            ? "友链状态：正常"
+                            : "友链状态：未知"
+                        }
+                      />
+                    )}
+                  </div>
+
+                  {/* 内容 */}
+                  <div class="friend-body">
+                    <div class="friend-title" title={item.title}>
+                      {item.title}
+                    </div>
+                    <div class="friend-desc" title={item.desc}>
+                      {item.desc}
+                    </div>
+                    <div class="friend-tag-row">
+                      {item.group && <span class="friend-group">{item.group}</span>}
+                      {(item.tags || []).slice(0, 3).map((tag) => (
+                        <span class="friend-tag">{tag}</span>
+                      ))}
+                    </div>
+                  </div>
+                </a>
+              ))}
+            </div>
+
+            {/* 搜索无结果提示 */}
+            <div class="friends-empty hidden flex-col items-center justify-center py-12 text-neutral-400 dark:text-neutral-500">
+              <Icon
+                name="material-symbols:search-off-rounded"
+                class="text-4xl mb-3"
+              />
+              <div class="text-sm">{i18n(I18nKey.searchNoResults)}</div>
             </div>
           </friend-filter>
         )
       }
 
-      <div class="friends-grid my-4">
-        {
-          items.length === 0 && (
-            <div class="col-span-full flex flex-col items-center justify-center py-12 text-neutral-400 dark:text-neutral-500">
-              <Icon name="material-symbols:group-off-outline" class="text-4xl mb-3" />
-              <div class="text-sm">{i18n(I18nKey.friendsEmpty)}</div>
-            </div>
-          )
-        }
-        {
-          items.map((item) => (
-            <a
-              href={item.siteurl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-tags={item.tags?.join(",")}
-              class="friend-card group flex items-center gap-3 p-2.5 rounded-xl border border-(--line-divider) hover:border-(--primary) hover:bg-(--card-bg) transition-all duration-300 hover:shadow-lg relative overflow-hidden"
-            >
-              {/* 背景装饰 - 仅悬停显示 */}
-              <div class="absolute inset-0 bg-(--primary) opacity-0 group-hover:opacity-5 transition-opacity duration-300 pointer-events-none" />
+      {/* 暂无友链 */}
+      {
+        items.length === 0 && (
+          <div class="friends-empty-state">
+            <Icon
+              name="material-symbols:group-off-outline"
+              class="text-4xl mb-3"
+            />
+            <div class="text-sm">{i18n(I18nKey.friendsEmpty)}</div>
+            <p class="friend-empty-tip">
+              在 src/config/friendsConfig.ts 的 friendsConfig 数组中添加条目后，友链卡片会显示在这里。
+            </p>
+          </div>
+        )
+      }
+    </div>
+  </div>
 
-              {/* 外部链接图标 - 固定在卡片右上角 */}
-              <Icon
-                name="material-symbols:arrow-outward-rounded"
-                class="absolute top-3 right-3 text-(--primary) text-lg opacity-0 -translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300"
-              />
+  <!-- 本站友链信息，方便互换友链时一键复制 -->
+  <div class="mt-4 card-base z-10 px-9 py-6 relative w-full">
+    <div class="friend-copy-head">
+      <h3 class="friend-section-title">
+        <Icon name="material-symbols:link-rounded" class="friend-section-icon" />
+        <span>我的友链信息</span>
+      </h3>
+      <button
+        type="button"
+        data-copy={myFriendInfoText}
+        class="friend-action-btn friend-action-btn--primary"
+      >
+        <Icon
+          name="material-symbols:content-copy-rounded"
+          class="friend-copy-icon"
+        />
+        <Icon name="material-symbols:check-rounded" class="friend-copy-icon friend-copy-icon--done" />
+        <span data-copy-label>一键复制全部</span>
+      </button>
+    </div>
 
-              {/* 头像 */}
-              <div class="relative w-16 h-16 shrink-0 rounded-xl overflow-hidden bg-zinc-100 dark:bg-zinc-800 border border-black/5 dark:border-white/5 group-hover:scale-105 transition-transform duration-300">
-                <img
-                  src={item.imgurl}
-                  alt={item.title}
-                  class="w-full h-full object-cover"
-                />
-              </div>
+    <p class="friend-copy-hint">
+      把本站加到你的友链页面后，在下方留言或发邮件告诉我，我会尽快回访交换。
+    </p>
 
-              {/* 内容 */}
-              <div class="grow min-w-0 flex flex-col justify-center gap-0.5">
-                <div class="font-bold text-base text-neutral-900 dark:text-neutral-100 group-hover:text-(--primary) transition-colors truncate pr-4">
-                  {item.title}
-                </div>
-
-                <div
-                  class="text-sm text-neutral-500 dark:text-neutral-400 line-clamp-1"
-                  title={item.desc}
-                >
-                  {item.desc}
-                </div>
-
-                {/* 标签 */}
-                <div class="flex flex-wrap gap-1 mt-1">
-                  {item.tags && item.tags.length > 0
-                    ? item.tags
-                        .slice(0, 3)
-                        .map((tag) => (
-                          <span class="text-[0.65rem] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 transition-colors duration-300">
-                            {tag}
-                          </span>
-                        ))
-                    : null}
-                </div>
-              </div>
-            </a>
-          ))
-        }
-      </div>
-
-      {/* 搜索无结果提示 */}
-      <div class="friends-empty hidden flex-col items-center justify-center py-12 text-neutral-400 dark:text-neutral-500">
-        <Icon name="material-symbols:search-off-rounded" class="text-4xl mb-3" />
-        <div class="text-sm">{i18n(I18nKey.searchNoResults)}</div>
-      </div>
+    <div class="friend-copy-list">
+      {myFriendInfo.map((info) => (
+        <div class="friend-copy-row">
+          <div class="friend-copy-text">
+            <span class="friend-copy-key">{info.label}</span>
+            <span class="friend-copy-value" title={info.value}>{info.value}</span>
+          </div>
+          <button
+            type="button"
+            data-copy={info.value}
+            class="friend-copy-btn"
+            aria-label={`复制${info.label}`}
+          >
+            <Icon
+              name="material-symbols:content-copy-rounded"
+              class="friend-copy-icon"
+            />
+            <Icon
+              name="material-symbols:check-rounded"
+              class="friend-copy-icon friend-copy-icon--done"
+            />
+          </button>
+        </div>
+      ))}
     </div>
   </div>
 
@@ -190,86 +308,183 @@ const description =
   )}
 
   <script slot="head" is:inline>
-    if (!customElements.get("friend-filter")) {
-      class FriendFilter extends HTMLElement {
-        selectedTag = "all";
-
-        constructor() {
-          super();
+    (() => {
+      // ── 复制到剪贴板 ──────────────────────────────
+      const fallbackCopy = (text) => {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.top = "-9999px";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.setSelectionRange(0, text.length);
+        textarea.select();
+        let copied = false;
+        try {
+          copied = document.execCommand("copy");
+        } catch (_error) {
+          copied = false;
         }
+        document.body.removeChild(textarea);
+        return copied;
+      };
 
-        connectedCallback() {
-          this.addEventListener("click", this.handleClick);
-          const input = this.querySelector("[data-search]");
-          if (input) {
-            input.addEventListener("input", () => this.applyFilters());
+      const copyToClipboard = (text) => {
+        if (!text) return Promise.resolve(false);
+        if (navigator.clipboard && window.isSecureContext) {
+          return navigator.clipboard
+            .writeText(text)
+            .then(() => true)
+            .catch(() => fallbackCopy(text));
+        }
+        return Promise.resolve(fallbackCopy(text));
+      };
+
+      document.addEventListener("click", (event) => {
+        const target = event.target;
+        if (!target || typeof target.closest !== "function") return;
+        const button = target.closest("[data-copy]");
+        if (!button) return;
+
+        event.preventDefault();
+        copyToClipboard(button.dataset.copy || "").then((copied) => {
+          const label = button.querySelector("[data-copy-label]");
+          if (label && !label.dataset.originalText) {
+            label.dataset.originalText = label.textContent || "";
           }
-        }
 
-        disconnectedCallback() {
-          this.removeEventListener("click", this.handleClick);
-        }
+          if (copied) {
+            button.classList.remove("is-copy-failed");
+            button.classList.add("is-copied");
+            if (label) label.textContent = "已复制";
+          } else {
+            // 浏览器拒绝剪贴板权限时给出可见提示
+            button.classList.add("is-copy-failed");
+            if (label) label.textContent = "复制失败";
+          }
 
-        handleClick(e) {
-          const target = e.target;
-          const button = target.closest("button");
-          if (!button) return;
-
-          this.selectedTag = button.dataset.tag;
-          const filters = this.querySelectorAll("button");
-
-          filters.forEach((f) => {
-            f.removeAttribute("data-active");
-          });
-          button.setAttribute("data-active", "");
-
-          this.applyFilters();
-        }
-
-        applyFilters() {
-          const container = this.closest(".card-base");
-          if (!container) return;
-
-          const input = this.querySelector("[data-search]");
-          const query = (input?.value || "").toLowerCase().trim();
-          const cards = container.querySelectorAll(".friend-card");
-
-          let hasVisible = false;
-
-          cards.forEach((card) => {
-            const cardEl = card;
-            const tags = (cardEl.dataset.tags || "").split(",");
-            const name = (cardEl.querySelector(".font-bold")?.textContent || "").toLowerCase();
-            const desc = (cardEl.querySelector(".line-clamp-1")?.textContent || "").toLowerCase();
-
-            const tagMatch =
-              this.selectedTag === "all" ||
-              (this.selectedTag && tags.includes(this.selectedTag));
-            const searchMatch =
-              !query ||
-              name.includes(query) ||
-              desc.includes(query) ||
-              tags.some((t) => t.toLowerCase().includes(query));
-
-            if (tagMatch && searchMatch) {
-              cardEl.style.display = "";
-              cardEl.classList.add("animate-fade-in-up");
-              hasVisible = true;
-            } else {
-              cardEl.style.display = "none";
-              cardEl.classList.remove("animate-fade-in-up");
+          window.setTimeout(() => {
+            button.classList.remove("is-copied", "is-copy-failed");
+            if (label && label.dataset.originalText) {
+              label.textContent = label.dataset.originalText;
             }
-          });
+          }, 1600);
+        });
+      });
 
-          const emptyEl = container.querySelector(".friends-empty");
-          if (emptyEl) {
-            emptyEl.classList.toggle("hidden", hasVisible);
-            emptyEl.classList.toggle("flex", !hasVisible);
+      // ── 友链筛选 / 搜索 / 随机串门 ──────────────────
+      if (!customElements.get("friend-filter")) {
+        class FriendFilter extends HTMLElement {
+          selectedTag = "all";
+
+          get searchInput() {
+            return this.querySelector("[data-search]");
+          }
+
+          get cards() {
+            return Array.from(this.querySelectorAll(".friend-card"));
+          }
+
+          connectedCallback() {
+            // input 事件会冒泡，用委托监听可避免子节点尚未解析时找不到输入框
+            this.addEventListener("input", this.handleInput);
+            this.addEventListener("click", this.handleClick);
+          }
+
+          disconnectedCallback() {
+            this.removeEventListener("input", this.handleInput);
+            this.removeEventListener("click", this.handleClick);
+          }
+
+          handleInput = (event) => {
+            const target = event.target;
+            if (!target || typeof target.closest !== "function") return;
+            if (!target.closest("[data-search]")) return;
+            this.applyFilters();
+          };
+
+          handleClick = (event) => {
+            const target = event.target;
+            if (!target || typeof target.closest !== "function") return;
+
+            if (target.closest("[data-random]")) {
+              this.openRandomSite();
+              return;
+            }
+
+            const tagButton = target.closest("[data-tag]");
+            if (!tagButton) return;
+
+            this.selectedTag = tagButton.dataset.tag || "all";
+            this.querySelectorAll("[data-tag]").forEach((button) => {
+              button.removeAttribute("data-active");
+            });
+            tagButton.setAttribute("data-active", "");
+            this.applyFilters();
+          };
+
+          visibleCards() {
+            return this.cards.filter(
+              (card) => !card.classList.contains("is-hidden"),
+            );
+          }
+
+          openRandomSite() {
+            const pool = this.visibleCards();
+            if (pool.length === 0) return;
+
+            const picked = pool[Math.floor(Math.random() * pool.length)];
+            picked.classList.remove("friend-card--picked");
+            void picked.offsetWidth;
+            picked.classList.add("friend-card--picked");
+
+            window.open(picked.href, "_blank", "noopener,noreferrer");
+          }
+
+          applyFilters() {
+            const query = (this.searchInput?.value || "").toLowerCase().trim();
+            const cards = this.cards;
+            let visibleCount = 0;
+
+            cards.forEach((card) => {
+              const tags = (card.dataset.tags || "").split(",").filter(Boolean);
+              const searchText = card.dataset.searchText || "";
+              const tagMatched =
+                this.selectedTag === "all" || tags.includes(this.selectedTag);
+              const searchMatched = !query || searchText.includes(query);
+              const visible = tagMatched && searchMatched;
+
+              card.classList.toggle("is-hidden", !visible);
+              card.classList.toggle("animate-fade-in-up", visible);
+              if (visible) visibleCount += 1;
+            });
+
+            // 数量统计在筛选组件之外，需要从页面层级获取
+            const countElement = document.querySelector("[data-count]");
+            if (countElement) {
+              countElement.textContent =
+                visibleCount === cards.length
+                  ? `共 ${cards.length} 位朋友`
+                  : `共 ${cards.length} 位朋友 · 当前显示 ${visibleCount} 位`;
+            }
+
+            const emptyElement = this.querySelector(".friends-empty");
+            if (emptyElement) {
+              emptyElement.classList.toggle("hidden", visibleCount > 0);
+              emptyElement.classList.toggle("flex", visibleCount === 0);
+            }
+
+            const randomButton = this.querySelector("[data-random]");
+            if (randomButton) {
+              randomButton.toggleAttribute("disabled", visibleCount === 0);
+            }
           }
         }
-      }
-      customElements.define("friend-filter", FriendFilter);
-    }
-  </script>
 
+        customElements.define("friend-filter", FriendFilter);
+      }
+    })();
+  </script>
 </MainGridLayout>
