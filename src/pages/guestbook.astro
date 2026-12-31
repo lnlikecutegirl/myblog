@@ -8,6 +8,7 @@ import I18nKey from "@/i18n/i18nKey";
 import { i18n } from "@/i18n/translation";
 import MainGridLayout from "@/layouts/MainGridLayout.astro";
 import "@/styles/pages/common.css";
+import "@/styles/pages/guestbook.css";
 
 // 检查页面是否启用
 if (!siteConfig.pages.guestbook) {
@@ -28,31 +29,75 @@ const isCommentEnabled = commentConfig?.type && commentConfig.type !== "none";
 // 页面标题和描述
 const title = i18n(I18nKey.guestbook);
 const description = i18n(I18nKey.guestbookDescription);
+
+// 随机问候语：首条为默认展示，页面加载后由脚本随机切换到其中一条
+const greetings = [
+	"很高兴见到你，随便坐坐吧 🌸",
+	"今天也要开开心心的呀 ✨",
+	"欢迎来玩，留下点痕迹再走 🍀",
+	"有什么想说的，都可以写在这里 💬",
+	"这里没有陌生人，只有还没认识的朋友 🫧",
+];
 ---
 
 <MainGridLayout title={title} description={description}>
-  <div
-    class="flex w-full rounded-(--radius-large) overflow-hidden relative min-h-32"
-  >
-    <div class="card-base z-10 px-9 py-6 relative w-full">
-      <!-- 页面标题和描述 -->
-      <div class="mb-8">
-        <div class="page-heading">
-          <div class="page-icon" aria-hidden="true">
-            <Icon name="material-symbols:chat" />
-          </div>
-          <div>
-            <h2>{title}</h2>
-            {description && <p>{description}</p>}
-          </div>
+  <!-- 欢迎横幅 -->
+  <div class="card-base gb-hero">
+    <div class="gb-hero-glow gb-hero-glow--one" aria-hidden="true"></div>
+    <div class="gb-hero-glow gb-hero-glow--two" aria-hidden="true"></div>
+
+    <div class="gb-hero-inner">
+      <div class="page-heading">
+        <div class="page-icon" aria-hidden="true">
+          <Icon name="material-symbols:chat" />
+        </div>
+        <div>
+          <h2>{title}</h2>
+          {description && <p>{description}</p>}
         </div>
       </div>
-      
-      <Markdown class="mt-2">
+
+      <!-- 随机问候语 -->
+      <div class="gb-greeting" id="gb-greeting">
+        {greetings.map((text, index) => (
+          <span class:list={["gb-greeting-item", { "is-active": index === 0 }]}>{text}</span>
+        ))}
+      </div>
+
+      <div class="gb-hero-meta">
+        <span class="gb-hero-site">
+          <Icon name="material-symbols:home" class="gb-hero-meta-icon" />
+          {siteConfig.title}
+        </span>
+        {isCommentEnabled && (
+          <span class="gb-comment-count" data-giscus-count>
+            <Icon name="material-symbols:forum" class="gb-hero-meta-icon" />
+            <strong id="gb-comment-count-value">—</strong>
+            <span>条留言</span>
+          </span>
+        )}
+      </div>
+    </div>
+  </div>
+
+  <!-- 可折叠的留言须知 -->
+  <details class="card-base gb-rules" open>
+    <summary class="gb-rules-summary">
+      <span class="gb-rules-icon" aria-hidden="true">
+        <Icon name="material-symbols:rule" />
+      </span>
+      <span class="gb-rules-title">留言须知</span>
+      <span class="gb-rules-sub">第一次来请先看一眼</span>
+      <span class="gb-rules-chevron" aria-hidden="true">
+        <Icon name="material-symbols:expand-more" />
+      </span>
+    </summary>
+    <div class="gb-rules-body">
+      <Markdown class="gb-rules-content">
         <Content />
       </Markdown>
     </div>
-  </div>
+  </details>
 
   <!-- 评论区 -->
   <div class="mt-4">
@@ -85,3 +130,44 @@ const description = i18n(I18nKey.guestbookDescription);
     )}
   </div>
 </MainGridLayout>
+
+<script>
+  // 随机问候语：同一时刻只显示一条
+  const greetingItems = document.querySelectorAll<HTMLElement>(".gb-greeting-item");
+  if (greetingItems.length > 1) {
+    const picked = Math.floor(Math.random() * greetingItems.length);
+    greetingItems.forEach((item, index) => {
+      item.classList.toggle("is-active", index === picked);
+    });
+  }
+
+  // 留言计数：监听 Giscus 发往父窗口的 message，取当前页 discussion 的留言数
+  const countWrap = document.querySelector<HTMLElement>("[data-giscus-count]");
+  const countValue = document.getElementById("gb-comment-count-value");
+
+  window.addEventListener("message", (event) => {
+    if (event.origin !== "https://giscus.app") return;
+
+    const giscusData = (event.data as
+      | {
+          giscus?: {
+            error?: string;
+            discussion?: { totalCommentCount?: number; totalReplyCount?: number };
+          };
+        }
+      | null
+      | undefined)?.giscus;
+    // 配置出错时不改动展示，避免把异常状态的计数写成 0
+    if (!giscusData || giscusData.error) return;
+
+    const discussion = giscusData.discussion;
+    let total = 0;
+    if (discussion) {
+      if (typeof discussion.totalCommentCount !== "number") return;
+      total = discussion.totalCommentCount + (discussion.totalReplyCount ?? 0);
+    }
+
+    if (countValue) countValue.textContent = String(total);
+    countWrap?.classList.add("is-ready");
+  });
+</script>
