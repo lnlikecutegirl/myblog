@@ -1,0 +1,947 @@
+---
+/**
+ * StartupScreen.astro
+ *
+ * Galgame 风格开机动画（Title Screen）：进入站点时播放一次，淡出后进入首页。
+ * - 纯本地 CSS + SVG 实现，不引用任何 CDN / 外链字体 / 外链图片
+ * - 配置集中在 src/config/startupConfig.ts（开关、标题、时长、跳过按钮、提示文案）
+ * - 首屏关键样式见 Layout.astro <head> 内联样式，避免白闪与滚动穿透
+ * - 仅首次（每个 session）播放：内联脚本在解析到遮罩前就决定是否播放
+ */
+import { startupConfig } from "@/config";
+---
+
+{
+	startupConfig.enable && (
+		<script
+			is:inline
+			define:vars={{
+				oncePerSession: startupConfig.oncePerSession,
+				maxDuration: startupConfig.maxDuration,
+				sessionKey: "startup-screen-played",
+			}}
+		>
+			// 播放决策必须在遮罩 DOM 之前同步执行：已播放过的 session 直接隐藏，
+			// 未播放则立刻锁滚动并记录起始时间，保证首帧就是遮罩而不是页面内容
+			(function () {
+				var html = document.documentElement;
+				var played = false;
+				if (oncePerSession) {
+					try {
+						played = sessionStorage.getItem(sessionKey) === "1";
+					} catch (e) {
+						played = false;
+					}
+				}
+				if (played) {
+					html.setAttribute("data-startup", "skip");
+					return;
+				}
+				html.setAttribute("data-startup", "play");
+				html.classList.add("startup-lock");
+				window.__startupScreenStartedAt = performance.now();
+				if (oncePerSession) {
+					try {
+						sessionStorage.setItem(sessionKey, "1");
+					} catch (e) {
+						// 隐私模式下不可写：退化为每次刷新都播放，不阻塞进入
+					}
+				}
+				// 兜底：主控脚本异常时最长时长后强制放行，避免遮罩卡死页面
+				window.setTimeout(function () {
+					if (html.getAttribute("data-startup") !== "play") return;
+					var el = document.getElementById("startup-screen");
+					if (el && el.parentNode) el.parentNode.removeChild(el);
+					html.classList.remove("startup-lock");
+					html.setAttribute("data-startup", "done");
+				}, maxDuration + 1500);
+			})();
+		</script>
+	)
+}
+
+{
+	startupConfig.enable && (
+		<section
+			id="startup-screen"
+			class="startup-screen"
+			aria-label="站点启动画面"
+		>
+			{/* 背景层：网格 + 扫描线 */}
+			<div class="startup-screen__bg" aria-hidden="true">
+				<span class="startup-screen__grid" />
+				<span class="startup-screen__scan" />
+			</div>
+
+			{/* 四角取景框 */}
+			<div class="startup-screen__frame" aria-hidden="true">
+				<span />
+				<span />
+				<span />
+				<span />
+			</div>
+
+			{/* 飘落花瓣（纯 CSS 图形） */}
+			<div class="startup-screen__petals" aria-hidden="true">
+				{Array.from({ length: 7 }).map(() => <span class="startup-screen__petal" />)}
+			</div>
+
+			<div class="startup-screen__inner">
+				<p class="startup-screen__kicker">Prologue</p>
+
+				{/* 标题区：主题色光晕 + 旋转光环都锚定在标题上，各尺寸屏幕构图一致 */}
+				<div class="startup-screen__hero">
+					<span class="startup-screen__glow" aria-hidden="true" />
+					<span class="startup-screen__ring" aria-hidden="true">
+						<svg viewBox="0 0 200 200" focusable="false">
+							<circle
+								cx="100"
+								cy="100"
+								r="96"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="0.4"
+								opacity="0.5"
+							/>
+							<circle
+								cx="100"
+								cy="100"
+								r="86"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="0.8"
+								stroke-dasharray="2 11"
+								opacity="0.7"
+							/>
+							<circle
+								cx="100"
+								cy="100"
+								r="68"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="0.5"
+								stroke-dasharray="26 16"
+								opacity="0.5"
+							/>
+							<path
+								d="M100 4v10M100 186v10M4 100h10M186 100h10"
+								stroke="currentColor"
+								stroke-width="0.8"
+								opacity="0.75"
+							/>
+						</svg>
+					</span>
+					<p class="startup-screen__logo">{startupConfig.logoText}</p>
+				</div>
+
+				{startupConfig.logoSubText && (
+					<p class="startup-screen__sub">{startupConfig.logoSubText}</p>
+				)}
+
+				<div class="startup-screen__ornament" aria-hidden="true">
+					<span />
+					<i>✦</i>
+					<span />
+				</div>
+
+				<div class="startup-screen__progress">
+					<span class="startup-screen__bar">
+						<i class="startup-screen__bar-fill" data-startup-fill />
+					</span>
+					<div class="startup-screen__meta">
+						<span class="startup-screen__tip" data-startup-tip>
+							{startupConfig.tips[0] ?? "正在加载…"}
+						</span>
+						<span class="startup-screen__percent" data-startup-percent>
+							0%
+						</span>
+					</div>
+				</div>
+
+				<button class="startup-screen__enter" type="button" data-startup-enter>
+					点击进入
+				</button>
+			</div>
+
+			{startupConfig.showSkip && (
+				<button class="startup-screen__skip" type="button" data-startup-skip>
+					SKIP<span aria-hidden="true">›</span>
+				</button>
+			)}
+		</section>
+	)
+}
+
+<script>
+	import { startupConfig } from "@/config";
+
+	/**
+	 * 开机动画主控：
+	 * 进度条推进 → 加载完成出现「点击进入」→ 点击/跳过/超时后整体淡出。
+	 * 使用 window 守卫，Swup 切页重跑模块脚本时不会重复初始化。
+	 */
+	(function initStartupScreen() {
+		if (window.__startupScreenInit) return;
+
+		const rootEl = document.getElementById("startup-screen");
+		if (!rootEl) return;
+
+		window.__startupScreenInit = true;
+
+		// 显式标注为非空类型：后续在回调闭包中引用时无需重复判空
+		const root: HTMLElement = rootEl;
+		const html = document.documentElement;
+
+		// 本 session 已播放过：清掉服务端渲染的残留 DOM 与滚动锁
+		if (html.getAttribute("data-startup") === "skip") {
+			root.remove();
+			html.classList.remove("startup-lock");
+			return;
+		}
+
+		const fill = root.querySelector<HTMLElement>("[data-startup-fill]");
+		const percent = root.querySelector<HTMLElement>("[data-startup-percent]");
+		const tip = root.querySelector<HTMLElement>("[data-startup-tip]");
+		const enter = root.querySelector<HTMLButtonElement>("[data-startup-enter]");
+		const skip = root.querySelector<HTMLButtonElement>("[data-startup-skip]");
+
+		const reducedMotion = window.matchMedia(
+			"(prefers-reduced-motion: reduce)",
+		).matches;
+		const minDuration = Math.max(0, startupConfig.minDuration);
+		const maxDuration = Math.max(minDuration, startupConfig.maxDuration);
+		const startedAt =
+			typeof window.__startupScreenStartedAt === "number"
+				? window.__startupScreenStartedAt
+				: performance.now();
+
+		const FADE_MS = 420;
+
+		let progress = 0;
+		// DOM 就绪即视为「可进入」：不等待图片/字体等资源 load，
+		// 否则重资源页面会让进度条长时间停在 92% 不动
+		let loaded = document.readyState !== "loading";
+		let ready = false;
+		let finished = false;
+		let rafId = 0;
+		let tipTimer = 0;
+		let autoTimer = 0;
+
+		// ── 加载提示文案轮换 ─────────────────────────────
+		const tips = startupConfig.tips
+			.map((text) => text.trim())
+			.filter(Boolean);
+		let tipIndex = tips.length > 0 ? Math.floor(Math.random() * tips.length) : 0;
+
+		function showTip(first = false) {
+			if (!tip || tips.length === 0) return;
+			tip.textContent = tips[tipIndex % tips.length];
+			if (first || tips.length < 2 || reducedMotion) return;
+			tip.animate(
+				[
+					{ opacity: 0, transform: "translateY(4px)" },
+					{ opacity: 1, transform: "translateY(0)" },
+				],
+				{ duration: 320, easing: "ease-out" },
+			);
+		}
+
+		// ── 进度条 ──────────────────────────────────────
+		function paintProgress() {
+			if (fill) fill.style.transform = `scaleX(${progress / 100})`;
+			if (percent) percent.textContent = `${Math.round(progress)}%`;
+		}
+
+		function complete() {
+			if (ready || finished) return;
+			ready = true;
+			progress = 100;
+			if (fill) fill.classList.add("is-complete");
+			paintProgress();
+			root.classList.add("is-ready");
+		}
+
+		function tick(now: number) {
+			if (finished) return;
+
+			const elapsed = now - startedAt;
+			const ratio = minDuration > 0 ? Math.min(1, elapsed / minDuration) : 1;
+			// easeOutQuad：接近最短时长时放缓，看起来像真实加载而不是匀速假进度
+			const eased = 1 - (1 - ratio) * (1 - ratio);
+			// DOM 未就绪前最多走到 92%，避免“进度满了却进不去”
+			const target = Math.min(loaded ? 100 : 92, eased * 100);
+
+			if (target > progress) {
+				progress = target;
+				paintProgress();
+			}
+
+			if (loaded && elapsed >= minDuration) {
+				complete();
+				return;
+			}
+
+			rafId = requestAnimationFrame(tick);
+		}
+
+		// ── 淡出 ────────────────────────────────────────
+		function exit() {
+			if (finished) return;
+			finished = true;
+
+			cancelAnimationFrame(rafId);
+			window.clearInterval(tipTimer);
+			window.clearTimeout(autoTimer);
+			window.removeEventListener("keydown", onKeydown);
+
+			html.classList.remove("startup-lock");
+			html.setAttribute("data-startup", "done");
+			root.classList.add("is-leaving");
+			root.setAttribute("aria-hidden", "true");
+
+			window.setTimeout(
+				() => root.remove(),
+				(reducedMotion ? 0 : FADE_MS) + 20,
+			);
+		}
+
+		// ── 事件绑定 ────────────────────────────────────
+		function onKeydown(event: KeyboardEvent) {
+			if (finished) return;
+			if (event.key === "Escape") {
+				exit();
+				return;
+			}
+			if (ready && (event.key === "Enter" || event.key === " ")) {
+				event.preventDefault();
+				exit();
+			}
+		}
+
+		enter?.addEventListener("click", exit);
+		skip?.addEventListener("click", exit);
+		// 加载完成后点击遮罩任意位置也能继续（Galgame 的“点任意处继续”手感）
+		root.addEventListener("click", () => {
+			if (ready) exit();
+		});
+		window.addEventListener("keydown", onKeydown);
+
+		if (!loaded) {
+			document.addEventListener(
+				"DOMContentLoaded",
+				() => {
+					loaded = true;
+				},
+				{ once: true },
+			);
+		}
+
+		// ── 启动 ────────────────────────────────────────
+		showTip(true);
+		paintProgress();
+		rafId = requestAnimationFrame(tick);
+
+		if (tips.length > 1) {
+			tipTimer = window.setInterval(() => {
+				tipIndex += 1;
+				showTip();
+			}, 1200);
+		}
+
+		// 最长显示时长到点自动放行，避免用户不点击时被遮罩卡住
+		autoTimer = window.setTimeout(
+			exit,
+			Math.max(0, maxDuration - (performance.now() - startedAt)),
+		);
+	})();
+</script>
+
+<style>
+	/* ── 遮罩骨架（关键首帧样式另见 Layout.astro <head> 内联样式） ── */
+	.startup-screen {
+		position: fixed;
+		inset: 0;
+		z-index: 9998;
+		display: grid;
+		place-items: center;
+		overflow: hidden;
+		isolation: isolate;
+		background: radial-gradient(
+			120% 90% at 50% 32%,
+			#331225 0%,
+			#170a14 38%,
+			#08060c 72%,
+			#04030a 100%
+		);
+		color: #fff;
+		user-select: none;
+		touch-action: none;
+		overscroll-behavior: contain;
+		transition: opacity 420ms ease;
+	}
+
+	.startup-screen.is-leaving {
+		opacity: 0;
+	}
+
+	/* ── 背景层 ─────────────────────────────────────── */
+	.startup-screen__bg {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		pointer-events: none;
+	}
+
+	.startup-screen__glow {
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: min(64vw, 440px);
+		aspect-ratio: 1;
+		transform: translate(-50%, -50%);
+		border-radius: 9999px;
+		background: radial-gradient(
+			circle,
+			rgba(255, 138, 182, 0.3),
+			rgba(255, 138, 182, 0) 68%
+		);
+		animation: startup-breathe 5.6s ease-in-out infinite;
+	}
+
+	.startup-screen__grid {
+		position: absolute;
+		inset: -15%;
+		background-image: linear-gradient(
+				to right,
+				rgba(255, 255, 255, 0.055) 1px,
+				transparent 1px
+			), linear-gradient(
+				to bottom,
+				rgba(255, 255, 255, 0.055) 1px,
+				transparent 1px
+			);
+		background-size: 64px 64px;
+		-webkit-mask-image: radial-gradient(
+			circle at 50% 42%,
+			#000 0%,
+			transparent 72%
+		);
+		mask-image: radial-gradient(circle at 50% 42%, #000 0%, transparent 72%);
+		animation: startup-grid-drift 26s linear infinite;
+	}
+
+	.startup-screen__ring {
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: clamp(200px, 46vw, 330px);
+		transform: translate(-50%, -50%);
+		color: #ffa8cc;
+		opacity: 0.4;
+	}
+
+	.startup-screen__ring svg {
+		display: block;
+		width: 100%;
+		height: auto;
+		animation: startup-spin 42s linear infinite;
+	}
+
+	.startup-screen__scan {
+		position: absolute;
+		inset: 0;
+		background: repeating-linear-gradient(
+			to bottom,
+			rgba(255, 255, 255, 0.045) 0 1px,
+			transparent 1px 4px
+		);
+		opacity: 0.5;
+	}
+
+	/* ── 四角取景框 ─────────────────────────────────── */
+	.startup-screen__frame span {
+		position: absolute;
+		width: 34px;
+		height: 34px;
+		border: 1px solid rgba(255, 160, 200, 0.4);
+	}
+
+	.startup-screen__frame span:nth-child(1) {
+		top: 18px;
+		left: 18px;
+		border-right: 0;
+		border-bottom: 0;
+	}
+
+	.startup-screen__frame span:nth-child(2) {
+		top: 18px;
+		right: 18px;
+		border-left: 0;
+		border-bottom: 0;
+	}
+
+	.startup-screen__frame span:nth-child(3) {
+		bottom: 18px;
+		left: 18px;
+		border-right: 0;
+		border-top: 0;
+	}
+
+	.startup-screen__frame span:nth-child(4) {
+		bottom: 18px;
+		right: 18px;
+		border-left: 0;
+		border-top: 0;
+	}
+
+	/* ── 飘落花瓣 ───────────────────────────────────── */
+	.startup-screen__petals {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		pointer-events: none;
+	}
+
+	.startup-screen__petal {
+		position: absolute;
+		top: -8vh;
+		width: 10px;
+		height: 10px;
+		border-radius: 100% 0 100% 0;
+		background: linear-gradient(
+			160deg,
+			rgba(255, 214, 232, 0.95),
+			rgba(255, 143, 184, 0.5)
+		);
+		opacity: 0;
+		animation: startup-petal-fall 12s linear infinite;
+	}
+
+	.startup-screen__petal:nth-child(1) {
+		left: 8%;
+		animation-duration: 12s;
+		animation-delay: -1s;
+		scale: 0.85;
+	}
+
+	.startup-screen__petal:nth-child(2) {
+		left: 22%;
+		animation-duration: 15s;
+		animation-delay: -6s;
+		scale: 1.1;
+	}
+
+	.startup-screen__petal:nth-child(3) {
+		left: 37%;
+		animation-duration: 11s;
+		animation-delay: -3s;
+		scale: 0.7;
+	}
+
+	.startup-screen__petal:nth-child(4) {
+		left: 54%;
+		animation-duration: 14s;
+		animation-delay: -9s;
+	}
+
+	.startup-screen__petal:nth-child(5) {
+		left: 68%;
+		animation-duration: 13s;
+		animation-delay: -4.5s;
+		scale: 1.15;
+	}
+
+	.startup-screen__petal:nth-child(6) {
+		left: 81%;
+		animation-duration: 16s;
+		animation-delay: -11s;
+		scale: 0.8;
+	}
+
+	.startup-screen__petal:nth-child(7) {
+		left: 92%;
+		animation-duration: 12.5s;
+		animation-delay: -7.5s;
+		scale: 0.95;
+	}
+
+	/* ── 内容 ───────────────────────────────────────── */
+	.startup-screen__inner {
+		position: relative;
+		z-index: 3;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.85rem;
+		width: min(86vw, 520px);
+		text-align: center;
+		opacity: 0;
+		animation: startup-in 900ms cubic-bezier(0.2, 0.7, 0.3, 1) 80ms forwards;
+	}
+
+	.startup-screen__kicker,
+	.startup-screen__sub,
+	.startup-screen__meta,
+	.startup-screen__skip {
+		font-family: var(
+			--font-code,
+			ui-monospace,
+			SFMono-Regular,
+			Menlo,
+			Consolas,
+			monospace
+		);
+	}
+
+	.startup-screen__hero {
+		position: relative;
+		display: grid;
+		place-items: center;
+		width: 100%;
+		padding: clamp(1rem, 4vw, 1.8rem) 0;
+	}
+
+	.startup-screen__kicker {
+		margin: 0;
+		font-size: 0.68rem;
+		letter-spacing: 0.55em;
+		text-indent: 0.55em;
+		text-transform: uppercase;
+		color: rgba(255, 190, 215, 0.72);
+	}
+
+	.startup-screen__logo {
+		position: relative;
+		z-index: 1;
+		margin: 0;
+		font-family: var(--font-banner-title, inherit);
+		font-size: clamp(1.9rem, 6.4vw, 2.9rem);
+		font-weight: 700;
+		line-height: 1.2;
+		letter-spacing: 0.16em;
+		text-indent: 0.16em;
+		background: linear-gradient(
+			100deg,
+			#ffffff 4%,
+			#ffd8e8 32%,
+			#ff9fc4 52%,
+			#ffd8e8 74%,
+			#ffffff 96%
+		);
+		background-size: 220% 100%;
+		-webkit-background-clip: text;
+		background-clip: text;
+		color: transparent;
+		filter: drop-shadow(0 0 18px rgba(255, 120, 170, 0.45));
+		animation: startup-shine 6s ease-in-out infinite;
+	}
+
+	.startup-screen__sub {
+		margin: 0;
+		font-size: 0.62rem;
+		letter-spacing: 0.42em;
+		text-indent: 0.42em;
+		text-transform: uppercase;
+		color: rgba(255, 255, 255, 0.42);
+	}
+
+	.startup-screen__ornament {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		width: min(60%, 220px);
+		font-size: 0.6rem;
+		color: rgba(255, 168, 204, 0.6);
+	}
+
+	.startup-screen__ornament span {
+		flex: 1;
+		height: 1px;
+		background: linear-gradient(
+			90deg,
+			transparent,
+			rgba(255, 168, 204, 0.55),
+			transparent
+		);
+	}
+
+	.startup-screen__ornament i {
+		font-style: normal;
+		animation: startup-twinkle 2.6s ease-in-out infinite;
+	}
+
+	/* ── 进度条 ─────────────────────────────────────── */
+	.startup-screen__progress {
+		display: flex;
+		flex-direction: column;
+		gap: 0.6rem;
+		width: min(74vw, 360px);
+		margin-top: 0.35rem;
+	}
+
+	.startup-screen__bar {
+		position: relative;
+		display: block;
+		height: 3px;
+		overflow: hidden;
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.16);
+	}
+
+	.startup-screen__bar::after {
+		content: "";
+		position: absolute;
+		top: 0;
+		left: -45%;
+		width: 45%;
+		height: 100%;
+		background: linear-gradient(
+			90deg,
+			transparent,
+			rgba(255, 255, 255, 0.7),
+			transparent
+		);
+		animation: startup-sheen 2.6s ease-in-out infinite;
+	}
+
+	.startup-screen__bar-fill {
+		position: absolute;
+		inset: 0;
+		transform: scaleX(0);
+		transform-origin: left center;
+		background: linear-gradient(
+			90deg,
+			rgba(255, 255, 255, 0.4),
+			#ff9ec4 45%,
+			#ffd9e8 80%,
+			#ffffff
+		);
+		box-shadow: 0 0 14px rgba(255, 150, 190, 0.85);
+		will-change: transform;
+	}
+
+	.startup-screen__bar-fill.is-complete {
+		transition: transform 320ms ease-out;
+	}
+
+	.startup-screen__meta {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		font-size: 0.62rem;
+		letter-spacing: 0.18em;
+		color: rgba(255, 255, 255, 0.45);
+	}
+
+	.startup-screen__tip {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.startup-screen__percent {
+		flex: none;
+		font-variant-numeric: tabular-nums;
+		color: rgba(255, 190, 215, 0.75);
+	}
+
+	/* ── 点击进入 ───────────────────────────────────── */
+	.startup-screen__enter {
+		margin-top: 1.4rem;
+		padding: 0.62rem 2.6rem;
+		border: 1px solid rgba(255, 158, 196, 0.5);
+		border-radius: 999px;
+		background: linear-gradient(
+			180deg,
+			rgba(255, 158, 196, 0.2),
+			rgba(255, 158, 196, 0.06)
+		);
+		color: #ffe8f2;
+		font-size: 0.82rem;
+		letter-spacing: 0.34em;
+		text-indent: 0.34em;
+		cursor: pointer;
+		visibility: hidden;
+		opacity: 0;
+		transform: translateY(10px);
+		transition: opacity 360ms ease, transform 360ms ease, box-shadow 300ms
+			ease, border-color 300ms ease, background 300ms ease;
+	}
+
+	.startup-screen.is-ready .startup-screen__enter {
+		visibility: visible;
+		opacity: 1;
+		transform: translateY(0);
+		animation: startup-enter-pulse 2.6s ease-in-out 500ms infinite;
+	}
+
+	.startup-screen__enter:hover {
+		border-color: rgba(255, 190, 215, 0.9);
+		background: linear-gradient(
+			180deg,
+			rgba(255, 158, 196, 0.34),
+			rgba(255, 158, 196, 0.12)
+		);
+	}
+
+	.startup-screen__enter:focus-visible,
+	.startup-screen__skip:focus-visible {
+		outline: 2px solid rgba(255, 200, 222, 0.9);
+		outline-offset: 3px;
+	}
+
+	/* ── 跳过 ───────────────────────────────────────── */
+	.startup-screen__skip {
+		position: absolute;
+		top: clamp(1rem, 4vh, 2rem);
+		right: clamp(1rem, 4vw, 2rem);
+		z-index: 4;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.35rem 0.8rem;
+		border: 1px solid rgba(255, 255, 255, 0.16);
+		border-radius: 999px;
+		background: rgba(255, 255, 255, 0.04);
+		color: rgba(255, 255, 255, 0.55);
+		font-size: 0.62rem;
+		letter-spacing: 0.22em;
+		cursor: pointer;
+		transition: color 250ms ease, border-color 250ms ease, background 250ms
+			ease;
+	}
+
+	.startup-screen__skip:hover {
+		border-color: rgba(255, 158, 196, 0.6);
+		background: rgba(255, 158, 196, 0.12);
+		color: #fff;
+	}
+
+	/* ── 动画 ───────────────────────────────────────── */
+	@keyframes startup-in {
+		from {
+			opacity: 0;
+			transform: translateY(14px) scale(0.985);
+		}
+		to {
+			opacity: 1;
+			transform: none;
+		}
+	}
+
+	@keyframes startup-shine {
+		0%,
+		100% {
+			background-position: 0% 50%;
+		}
+		50% {
+			background-position: 100% 50%;
+		}
+	}
+
+	@keyframes startup-breathe {
+		0%,
+		100% {
+			opacity: 0.55;
+		}
+		50% {
+			opacity: 0.95;
+		}
+	}
+
+	@keyframes startup-grid-drift {
+		from {
+			transform: translate3d(0, 0, 0);
+		}
+		to {
+			transform: translate3d(-64px, -64px, 0);
+		}
+	}
+
+	@keyframes startup-spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	@keyframes startup-twinkle {
+		0%,
+		100% {
+			opacity: 0.4;
+			transform: scale(0.9);
+		}
+		50% {
+			opacity: 1;
+			transform: scale(1.1);
+		}
+	}
+
+	@keyframes startup-sheen {
+		0% {
+			left: -45%;
+		}
+		60%,
+		100% {
+			left: 100%;
+		}
+	}
+
+	@keyframes startup-petal-fall {
+		0% {
+			opacity: 0;
+			transform: translate3d(0, -8vh, 0) rotate(0deg);
+		}
+		12% {
+			opacity: 0.75;
+		}
+		50% {
+			transform: translate3d(26px, 52vh, 0) rotate(180deg);
+		}
+		88% {
+			opacity: 0.4;
+		}
+		100% {
+			opacity: 0;
+			transform: translate3d(-16px, 112vh, 0) rotate(360deg);
+		}
+	}
+
+	@keyframes startup-enter-pulse {
+		0%,
+		100% {
+			box-shadow: 0 0 0 rgba(255, 140, 180, 0);
+		}
+		50% {
+			box-shadow: 0 0 22px rgba(255, 140, 180, 0.45);
+		}
+	}
+
+	/* ── 弱动效降级 ─────────────────────────────────── */
+	@media (prefers-reduced-motion: reduce) {
+		.startup-screen {
+			transition-duration: 1ms;
+		}
+
+		.startup-screen__inner {
+			opacity: 1;
+			animation: none;
+		}
+
+		.startup-screen__grid,
+		.startup-screen__glow,
+		.startup-screen__ring svg,
+		.startup-screen__scan,
+		.startup-screen__petal,
+		.startup-screen__logo,
+		.startup-screen__ornament i,
+		.startup-screen__bar::after,
+		.startup-screen.is-ready .startup-screen__enter {
+			animation: none;
+		}
+
+		.startup-screen__enter {
+			transition-duration: 1ms;
+		}
+	}
+</style>

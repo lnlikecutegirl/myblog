@@ -6,6 +6,20 @@ export const backgroundWallpaper: BackgroundWallpaperConfig = {
 	// 是否启用背景视频播放，配置后将在导航栏显示视频播放按钮
 	playerEnable: true,
 	/**
+	 * 页面内「背景切换」浮动面板（右下角），无需重新构建即可切换壁纸与背景视频
+	 * 选择结果会按设备（桌面端 / 移动端）分别记在 localStorage，刷新与站内跳转后保持
+	 * 注意：手动选择壁纸时会自动关闭壁纸轮播，避免轮播把选择覆盖掉；
+	 *      在设置面板里重新打开轮播则会清空手动选择，回到自动模式
+	 */
+	switcher: {
+		// 是否启用背景切换面板；关闭后前台不渲染任何相关 DOM 与脚本
+		enable: true,
+		// 是否在面板中展示壁纸缩略图网格（关闭后只保留「随机一张 / 恢复默认」）
+		showThumbnails: true,
+		// 是否记住访客的选择（关掉则只在当前页面会话内生效，刷新即丢失）
+		persist: true,
+	},
+	/**
 	 * 背景图片配置
 	 * 图片路径支持三种格式：
 	 * 1. public 目录（以 "/" 开头，不优化）："/assets/images/banner.avif"

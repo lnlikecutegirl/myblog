@@ -1,0 +1,751 @@
+---
+import { Icon } from "astro-icon/components";
+import ImageWrapper from "@/components/common/ImageWrapper.astro";
+import { backgroundWallpaper, displaySettingsConfig } from "@/config";
+import type { BackgroundImages } from "@/utils/layout-utils";
+
+/**
+ * 背景切换浮动面板
+ * - 壁纸：复用 WallpaperSection 里已渲染的 .slide-item / #banner-images-container，
+ *   通过轮播脚本暴露的 __fireflyBannerCarousel.activate(index) 切图，不重复渲染壁纸
+ * - 背景视频：向 BackgroundPlayer 派发 bg-player-select 事件，切到指定视频并播放
+ * - 选择结果按设备（桌面 / 移动）分别写入 localStorage，首屏由 Layout 的 head 内联脚本提前读取
+ */
+
+interface Props {
+	backgroundImages: BackgroundImages;
+	wallpaperPosition?: string;
+}
+
+const { backgroundImages, wallpaperPosition = "center" } = Astro.props;
+
+const switcherConfig = backgroundWallpaper.switcher ?? {};
+const enable = switcherConfig.enable ?? false;
+const showThumbnails = switcherConfig.showThumbnails ?? true;
+const persist = switcherConfig.persist ?? true;
+// 与设置面板的轮播开关保持一致：不可切换时不去写 localStorage
+const carouselSwitchable = displaySettingsConfig.bannerCarouselSwitchable;
+
+// 与 WallpaperSection 传给 BackgroundPlayer 的 playerUrl 保持一致
+const srcConfig = backgroundWallpaper.src;
+const playerUrls =
+	typeof srcConfig === "object" &&
+	!Array.isArray(srcConfig) &&
+	srcConfig.playerUrl
+		? Array.isArray(srcConfig.playerUrl)
+			? srcConfig.playerUrl
+			: [srcConfig.playerUrl]
+		: [];
+
+const videos = (backgroundWallpaper.playerEnable ?? false)
+	? playerUrls.map((url, index) => {
+			const fileName = url.split("/").pop() ?? "";
+			let label = fileName;
+			try {
+				label = decodeURIComponent(fileName);
+			} catch {
+				label = fileName;
+			}
+			return { index, url, label: label || `视频 ${index + 1}` };
+		})
+	: [];
+
+// 只有一台设备配置了多张壁纸时才有切换的意义（单图模式下 DOM 里只有一张图）
+const hasMultipleWallpapers =
+	backgroundImages.desktop.length > 1 || backgroundImages.mobile.length > 1;
+const showWallpaperSection = hasMultipleWallpapers && showThumbnails;
+const showVideoSection = videos.length > 0;
+const visible = enable && (showWallpaperSection || hasMultipleWallpapers || showVideoSection);
+---
+
+{
+	visible && (
+		<div id="bg-switcher" data-persist={persist ? "true" : "false"} data-carousel-switchable={carouselSwitchable ? "true" : "false"}>
+			<button
+				type="button"
+				id="bg-switcher-btn"
+				class="bg-switcher-btn card-base"
+				aria-label="背景切换"
+				aria-controls="bg-switcher-panel"
+				aria-expanded="false"
+				title="背景切换"
+			>
+				<Icon
+					name="material-symbols:imagesmode-outline-rounded"
+					class="text-[1.4rem]"
+				/>
+			</button>
+
+			<div
+				id="bg-switcher-panel"
+				class="bg-switcher-panel card-base"
+				role="dialog"
+				aria-label="背景切换"
+				aria-hidden="true"
+			>
+				<div class="flex items-center justify-between px-4 pt-3 pb-1">
+					<span class="bg-switcher-title">背景切换</span>
+					<button
+						type="button"
+						id="bg-switcher-close"
+						class="bg-switcher-close"
+						aria-label="关闭背景切换面板"
+					>
+						<Icon name="material-symbols:close-rounded" class="text-[1.1rem]" />
+					</button>
+				</div>
+
+				{showWallpaperSection && (
+					<section class="bg-switcher-section">
+						<h3 class="bg-switcher-label">
+							<Icon name="material-symbols:wallpaper-rounded" />
+							壁纸
+						</h3>
+						<div class="bg-switcher-thumbs" data-device="mobile">
+							{backgroundImages.mobile.map((src, index) => (
+								<button
+									type="button"
+									class="bg-switcher-thumb"
+									data-device="mobile"
+									data-index={index}
+									aria-label={`切换到第 ${index + 1} 张壁纸`}
+								>
+									<ImageWrapper
+										src={src}
+										alt={`移动端壁纸 ${index + 1}`}
+										class="h-full w-full"
+										position={wallpaperPosition}
+										width={240}
+										widths={[160, 240]}
+										sizes="104px"
+										loading="lazy"
+										fadeIn={false}
+										showLqip={false}
+										quality={70}
+									/>
+								</button>
+							))}
+						</div>
+						<div class="bg-switcher-thumbs" data-device="desktop">
+							{backgroundImages.desktop.map((src, index) => (
+								<button
+									type="button"
+									class="bg-switcher-thumb"
+									data-device="desktop"
+									data-index={index}
+									aria-label={`切换到第 ${index + 1} 张壁纸`}
+								>
+									<ImageWrapper
+										src={src}
+										alt={`桌面端壁纸 ${index + 1}`}
+										class="h-full w-full"
+										position={wallpaperPosition}
+										width={240}
+										widths={[160, 240]}
+										sizes="104px"
+										loading="lazy"
+										fadeIn={false}
+										showLqip={false}
+										quality={70}
+									/>
+								</button>
+							))}
+						</div>
+					</section>
+				)}
+
+				{hasMultipleWallpapers && (
+					<div class="bg-switcher-actions">
+						<button type="button" id="bg-switcher-random" class="bg-switcher-action">
+							<Icon name="material-symbols:shuffle-rounded" />
+							随机一张
+						</button>
+						<button type="button" id="bg-switcher-reset" class="bg-switcher-action">
+							<Icon name="material-symbols:restart-alt-rounded" />
+							恢复默认
+						</button>
+					</div>
+				)}
+
+				{showVideoSection && (
+					<section class="bg-switcher-section">
+						<h3 class="bg-switcher-label">
+							<Icon name="material-symbols:movie-rounded" />
+							背景视频
+						</h3>
+						<ul class="bg-switcher-videos">
+							{videos.map((video) => (
+								<li>
+									<button
+										type="button"
+										class="bg-switcher-video"
+										data-index={video.index}
+										data-video-url={video.url}
+										aria-label={`播放背景视频 ${video.label}`}
+									>
+										<Icon
+											name="material-symbols:play-arrow-rounded"
+											class="bg-switcher-video-icon"
+										/>
+										<span class="bg-switcher-video-name">{video.label}</span>
+									</button>
+								</li>
+							))}
+						</ul>
+					</section>
+				)}
+			</div>
+		</div>
+	)
+}
+
+<script>
+	type Device = "desktop" | "mobile";
+
+	// 与 Layout.astro head 内联脚本中的 key 保持一致
+	const STORAGE_KEYS: Record<Device, string> = {
+		desktop: "bgWallpaperDesktop",
+		mobile: "bgWallpaperMobile",
+	};
+	const VIDEO_STORAGE_KEY = "bgVideoIndex";
+	const WALLPAPER_INDEX_ATTR = "data-bg-wallpaper-index";
+
+	interface CarouselApi {
+		activate: (index: number) => boolean;
+		getIndex: () => number;
+	}
+
+	function getCarouselApi(): CarouselApi | null {
+		const api = (
+			window as unknown as { __fireflyBannerCarousel?: CarouselApi }
+		).__fireflyBannerCarousel;
+		return api && typeof api.activate === "function" ? api : null;
+	}
+
+	function writeIndex(key: string, value: number | null): void {
+		try {
+			if (value === null) localStorage.removeItem(key);
+			else localStorage.setItem(key, String(value));
+		} catch {
+			// localStorage 被禁用时忽略，功能仍可用（只是不记忆）
+		}
+	}
+
+	function init() {
+		const rootNode = document.getElementById("bg-switcher");
+		if (!(rootNode instanceof HTMLElement)) return;
+		// 防止脚本重复初始化（Swup 导航 / 多端断点重跑）
+		if (rootNode.dataset.bgSwitcherReady === "true") return;
+		rootNode.dataset.bgSwitcherReady = "true";
+
+		const buttonNode = document.getElementById("bg-switcher-btn");
+		const panelNode = document.getElementById("bg-switcher-panel");
+		if (!(buttonNode instanceof HTMLElement) || !(panelNode instanceof HTMLElement)) {
+			return;
+		}
+
+		// 闭包内无法沿用 instanceof 的类型收窄，这里显式标成非空类型
+		const root: HTMLElement = rootNode;
+		const button: HTMLElement = buttonNode;
+		const panel: HTMLElement = panelNode;
+
+		const persist = root.dataset.persist === "true";
+		const carouselSwitchable = root.dataset.carouselSwitchable === "true";
+		const lgQuery = window.matchMedia("(min-width: 1024px)");
+		const device = (): Device => (lgQuery.matches ? "desktop" : "mobile");
+
+		// 与设置面板的轮播开关互斥：手动选图后关掉自动轮播（写的 key / 派发的事件与 setting-utils 一致）
+		function disableCarousel() {
+			if (carouselSwitchable) {
+				try {
+					localStorage.setItem("bannerCarouselEnabled", "false");
+				} catch {
+					// 忽略 localStorage 不可用
+				}
+			}
+			document.documentElement.setAttribute(
+				"data-banner-carousel-enabled",
+				"false",
+			);
+			window.dispatchEvent(
+				new CustomEvent("bannerCarouselChange", { detail: { enabled: false } }),
+			);
+		}
+
+		const thumbsOf = (target: Device): HTMLElement[] =>
+			Array.from(
+				root.querySelectorAll<HTMLElement>(
+					`.bg-switcher-thumb[data-device="${target}"]`,
+				),
+			);
+		const videoButtons = (): HTMLElement[] =>
+			Array.from(root.querySelectorAll<HTMLElement>(".bg-switcher-video"));
+
+		function isOpen(): boolean {
+			return panel.hasAttribute("data-open");
+		}
+
+		function markActiveThumb(target: Device, index: number) {
+			for (const thumb of thumbsOf(target)) {
+				thumb.toggleAttribute(
+					"data-active",
+					Number(thumb.dataset.index) === index,
+				);
+			}
+		}
+
+		function clearActiveThumbs() {
+			for (const thumb of root.querySelectorAll<HTMLElement>(".bg-switcher-thumb")) {
+				thumb.removeAttribute("data-active");
+			}
+		}
+
+		function currentWallpaperIndex(): number {
+			const fromAttr = Number.parseInt(
+				document.documentElement.getAttribute(WALLPAPER_INDEX_ATTR) ?? "",
+				10,
+			);
+			if (Number.isFinite(fromAttr) && fromAttr >= 0) return fromAttr;
+			const api = getCarouselApi();
+			if (api) return api.getIndex();
+			return 0;
+		}
+
+		function currentVideoIndex(): number {
+			const video = document.getElementById("bg-player-video") as
+				| HTMLVideoElement
+				| null;
+			const src = video?.getAttribute("src");
+			if (!src) return -1;
+			let target: string;
+			try {
+				target = new URL(src, window.location.href).href;
+			} catch {
+				return -1;
+			}
+			for (const item of videoButtons()) {
+				const url = item.dataset.videoUrl;
+				if (!url) continue;
+				try {
+					if (new URL(url, window.location.href).href === target) {
+						return Number(item.dataset.index);
+					}
+				} catch {
+					// 非法 URL 跳过
+				}
+			}
+			return -1;
+		}
+
+		function markActiveVideo(index: number) {
+			for (const item of videoButtons()) {
+				item.toggleAttribute("data-active", Number(item.dataset.index) === index);
+			}
+		}
+
+		function syncState() {
+			const target = device();
+			markActiveThumb(target, currentWallpaperIndex());
+			const playing = document.documentElement.hasAttribute(
+				"data-bg-video-playing",
+			);
+			if (playing) markActiveVideo(currentVideoIndex());
+		}
+
+		function openPanel() {
+			panel.setAttribute("data-open", "");
+			panel.setAttribute("aria-hidden", "false");
+			button.setAttribute("aria-expanded", "true");
+			syncState();
+		}
+
+		function closePanel() {
+			panel.removeAttribute("data-open");
+			panel.setAttribute("aria-hidden", "true");
+			button.setAttribute("aria-expanded", "false");
+		}
+
+		// 立刻切到指定壁纸（只操作 DOM，不写记忆）
+		function activateWallpaper(index: number): boolean {
+			const api = getCarouselApi();
+			if (!api) return false;
+			return api.activate(index);
+		}
+
+		function stopBackgroundVideo() {
+			// 切壁纸时如果视频还在播放，壁纸是被遮住的，先把视频关掉
+			if (document.documentElement.hasAttribute("data-bg-video-playing")) {
+				window.dispatchEvent(new CustomEvent("bg-player-toggle"));
+			}
+		}
+
+		function selectWallpaper(index: number) {
+			if (!activateWallpaper(index)) return;
+			const target = device();
+			// 与轮播互斥：手动选中后关掉自动轮播，否则下一拍就被覆盖
+			disableCarousel();
+			document.documentElement.setAttribute(
+				WALLPAPER_INDEX_ATTR,
+				String(index),
+			);
+			if (persist) writeIndex(STORAGE_KEYS[target], index);
+			stopBackgroundVideo();
+			markActiveThumb(target, index);
+		}
+
+		function selectRandomWallpaper() {
+			const target = device();
+			const count = thumbsOf(target).length;
+			if (count <= 1) return;
+			const current = currentWallpaperIndex();
+			let next = Math.floor(Math.random() * count);
+			if (next === current) next = (next + 1) % count;
+			selectWallpaper(next);
+		}
+
+		function resetWallpaper() {
+			writeIndex(STORAGE_KEYS.desktop, null);
+			writeIndex(STORAGE_KEYS.mobile, null);
+			document.documentElement.removeAttribute(WALLPAPER_INDEX_ATTR);
+			clearActiveThumbs();
+			// 回到配置默认表现：立即随机一张，但不写记忆（等同于刷新后的随机显示）
+			const target = device();
+			const count = thumbsOf(target).length;
+			if (count > 1) activateWallpaper(Math.floor(Math.random() * count));
+		}
+
+		function selectVideo(index: number) {
+			window.dispatchEvent(
+				new CustomEvent("bg-player-select", { detail: { index } }),
+			);
+			if (persist) writeIndex(VIDEO_STORAGE_KEY, index);
+			markActiveVideo(index);
+		}
+
+		button.addEventListener("click", (event) => {
+			event.stopPropagation();
+			if (isOpen()) closePanel();
+			else openPanel();
+		});
+
+		document
+			.getElementById("bg-switcher-close")
+			?.addEventListener("click", closePanel);
+
+		document
+			.getElementById("bg-switcher-random")
+			?.addEventListener("click", selectRandomWallpaper);
+
+		document
+			.getElementById("bg-switcher-reset")
+			?.addEventListener("click", resetWallpaper);
+
+		for (const thumb of root.querySelectorAll<HTMLElement>(".bg-switcher-thumb")) {
+			thumb.addEventListener("click", () => {
+				selectWallpaper(Number(thumb.dataset.index));
+			});
+		}
+
+		for (const item of videoButtons()) {
+			item.addEventListener("click", () => {
+				selectVideo(Number(item.dataset.index));
+			});
+		}
+
+		// 点击面板外部关闭
+		document.addEventListener("click", (event) => {
+			if (!isOpen()) return;
+			if (event.target instanceof Node && root.contains(event.target)) return;
+			closePanel();
+		});
+
+		document.addEventListener("keydown", (event) => {
+			if (event.key === "Escape" && isOpen()) closePanel();
+		});
+
+		// 跨过 1024px 断点时，另一套壁纸列表才是生效的那套，重新对齐高亮
+		const onDeviceChange = () => {
+			if (isOpen()) syncState();
+		};
+		if (lgQuery.addEventListener) lgQuery.addEventListener("change", onDeviceChange);
+		else if (lgQuery.addListener) lgQuery.addListener(onDeviceChange);
+
+		// 重新打开轮播 = 回到自动模式，让出手动选择
+		window.addEventListener("bannerCarouselChange", (event) => {
+			const enabled = (event as CustomEvent<{ enabled?: boolean }>).detail
+				?.enabled;
+			if (enabled !== true) return;
+			writeIndex(STORAGE_KEYS.desktop, null);
+			writeIndex(STORAGE_KEYS.mobile, null);
+			document.documentElement.removeAttribute(WALLPAPER_INDEX_ATTR);
+			clearActiveThumbs();
+		});
+
+		// 视频播放状态变化时同步「当前视频」高亮
+		window.addEventListener("bg-player-state-change", () => {
+			if (!isOpen()) return;
+			if (document.documentElement.hasAttribute("data-bg-video-playing")) {
+				markActiveVideo(currentVideoIndex());
+			} else {
+				markActiveVideo(-1);
+			}
+		});
+	}
+
+	init();
+</script>
+
+<style>
+	#bg-switcher {
+		position: fixed;
+		right: 1rem;
+		bottom: 0.75rem;
+		z-index: 1002;
+	}
+
+	/* 壁纸模式切到 none（纯色背景）时壁纸不渲染，切换面板也没意义 */
+	:global(html[data-wallpaper-mode="none"]) #bg-switcher {
+		display: none;
+	}
+
+	.bg-switcher-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 3rem;
+		height: 3rem;
+		border-radius: 1rem;
+		border: 1px solid var(--line-divider);
+		background-color: var(--card-bg);
+		color: var(--primary);
+		backdrop-filter: blur(12px);
+		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+		cursor: pointer;
+		pointer-events: auto;
+		transition:
+			transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+			background-color 0.25s ease,
+			box-shadow 0.25s ease;
+	}
+
+	.bg-switcher-btn:hover {
+		transform: translateY(-2px);
+		box-shadow: var(--shadow-button, 0 8px 24px rgba(0, 0, 0, 0.16));
+	}
+
+	.bg-switcher-btn:active {
+		transform: scale(0.94);
+	}
+
+	.bg-switcher-btn[aria-expanded="true"] {
+		background-color: var(--btn-regular-bg);
+	}
+
+	.bg-switcher-panel {
+		position: fixed;
+		right: 4.75rem;
+		bottom: 0.75rem;
+		z-index: 1001;
+		width: min(21rem, calc(100vw - 6rem));
+		max-height: min(70vh, 28rem);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		border: 1px solid var(--line-divider);
+		border-radius: 1rem;
+		background-color: var(--card-bg);
+		backdrop-filter: blur(16px);
+		box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+		opacity: 0;
+		visibility: hidden;
+		transform: translateY(0.5rem) scale(0.98);
+		transform-origin: bottom right;
+		pointer-events: none;
+		transition:
+			opacity 0.22s ease,
+			transform 0.22s ease,
+			visibility 0.22s;
+	}
+
+	.bg-switcher-panel[data-open] {
+		opacity: 1;
+		visibility: visible;
+		transform: none;
+		pointer-events: auto;
+	}
+
+	.bg-switcher-title {
+		font-size: 0.9rem;
+		font-weight: 600;
+		color: var(--deep-text);
+	}
+
+	.bg-switcher-close {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.75rem;
+		height: 1.75rem;
+		border-radius: 0.5rem;
+		color: var(--content-meta);
+		cursor: pointer;
+		transition: background-color 0.2s ease;
+	}
+
+	.bg-switcher-close:hover {
+		background-color: var(--btn-regular-bg);
+	}
+
+	.bg-switcher-section {
+		padding: 0.5rem 1rem 0.25rem;
+	}
+
+	.bg-switcher-label {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		margin-bottom: 0.5rem;
+		font-size: 0.75rem;
+		font-weight: 500;
+		letter-spacing: 0.05em;
+		color: var(--content-meta);
+	}
+
+	/* 只显示当前断点对应那套壁纸列表（另一套是隐藏的，lazy 图片不会下载） */
+	.bg-switcher-thumbs {
+		display: none;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 0.5rem;
+	}
+
+	.bg-switcher-thumbs[data-device="mobile"] {
+		display: grid;
+	}
+
+	@media (min-width: 1024px) {
+		.bg-switcher-thumbs[data-device="mobile"] {
+			display: none;
+		}
+
+		.bg-switcher-thumbs[data-device="desktop"] {
+			display: grid;
+		}
+	}
+
+	.bg-switcher-thumb {
+		position: relative;
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 10;
+		overflow: hidden;
+		border-radius: 0.5rem;
+		border: 1px solid var(--line-divider);
+		cursor: pointer;
+		transition:
+			transform 0.2s ease,
+			box-shadow 0.2s ease;
+	}
+
+	.bg-switcher-thumb:hover {
+		transform: translateY(-1px);
+		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+	}
+
+	.bg-switcher-thumb[data-active] {
+		border-color: var(--primary);
+		box-shadow: 0 0 0 2px var(--primary);
+	}
+
+	.bg-switcher-actions {
+		display: flex;
+		gap: 0.5rem;
+		padding: 0.5rem 1rem 0.75rem;
+	}
+
+	.bg-switcher-action {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		justify-content: center;
+		gap: 0.3rem;
+		padding: 0.45rem 0.5rem;
+		border-radius: 0.6rem;
+		border: 1px solid var(--line-divider);
+		background-color: var(--btn-regular-bg);
+		color: var(--deep-text);
+		font-size: 0.8rem;
+		cursor: pointer;
+		transition: background-color 0.2s ease;
+	}
+
+	.bg-switcher-action:hover {
+		background-color: var(--btn-regular-bg-hover);
+	}
+
+	.bg-switcher-videos {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	.bg-switcher-video {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		width: 100%;
+		padding: 0.4rem 0.5rem;
+		border-radius: 0.6rem;
+		border: 1px solid transparent;
+		background-color: var(--btn-regular-bg);
+		color: var(--deep-text);
+		font-size: 0.8rem;
+		text-align: left;
+		cursor: pointer;
+		transition:
+			background-color 0.2s ease,
+			border-color 0.2s ease;
+	}
+
+	.bg-switcher-video:hover {
+		background-color: var(--btn-regular-bg-hover);
+	}
+
+	.bg-switcher-video[data-active] {
+		border-color: var(--primary);
+		color: var(--primary);
+	}
+
+	.bg-switcher-video-icon {
+		flex-shrink: 0;
+		font-size: 1.1rem;
+	}
+
+	.bg-switcher-video-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	@media (max-width: 767px) {
+		#bg-switcher {
+			right: 0.75rem;
+			bottom: 0.75rem;
+		}
+
+		.bg-switcher-panel {
+			left: 0.5rem;
+			right: 0.5rem;
+			width: auto;
+			bottom: 4.5rem;
+			max-height: 62vh;
+			transform-origin: bottom center;
+		}
+	}
+
+	@media (max-width: 480px) {
+		.bg-switcher-btn {
+			width: 2.75rem;
+			height: 2.75rem;
+			border-radius: 0.85rem;
+		}
+	}
+</style>

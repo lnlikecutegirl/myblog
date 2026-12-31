@@ -2,6 +2,7 @@
 import ImageWrapper from "@/components/common/ImageWrapper.astro";
 import ScrollDownIndicator from "@/components/controls/ScrollDownIndicator.astro";
 import BackgroundPlayer from "@/components/features/BackgroundPlayer.astro";
+import BackgroundSwitcher from "@/components/features/BackgroundSwitcher.astro";
 import BannerHomeTextOverlay from "@/components/layout/BannerHomeTextOverlay.astro";
 import BannerPostMetaOverlay from "@/components/layout/BannerPostMetaOverlay.astro";
 import { backgroundWallpaper } from "@/config";
@@ -202,6 +203,8 @@ const wallpaperPosition = state.isFullscreenMode
             var transitioning = false;
 
             function isCarouselEnabled() {
+                // 访客在「背景切换」面板里手动选了某张壁纸时，轮播自动播放让位（互斥）
+                if (document.documentElement.hasAttribute('data-bg-wallpaper-index')) return false;
                 if (!switchable) return defaultEnabled;
                 var stored = localStorage.getItem('bannerCarouselEnabled');
                 if (stored === null) return defaultEnabled;
@@ -345,6 +348,25 @@ const wallpaperPosition = state.isFullscreenMode
                 touchEndX: 0
             };
 
+            // 供「背景切换」面板调用：切到指定索引（只操作 DOM，持久化由面板负责）
+            window.__fireflyBannerCarousel = {
+                activate: function (index) {
+                    var visible = getVisibleSlides();
+                    if (!visible[index]) return false;
+                    // 已停轮播时手动切图：把当前 active 换到目标图上
+                    var currentIdx = getCurrentIndex(visible);
+                    if (currentIdx === index) {
+                        materialize(visible[index], false);
+                        return true;
+                    }
+                    changeToSlide(index, false);
+                    return true;
+                },
+                getIndex: function () {
+                    return getCurrentIndex(getVisibleSlides());
+                }
+            };
+
             function startAutoPlay() {
                 stopAutoPlay();
                 if (!isCarouselEnabled()) return;
@@ -411,8 +433,12 @@ const wallpaperPosition = state.isFullscreenMode
             });
 
             // 随机首张：只有被抽中的这一张会真的下载，其余仍留在 <template> 里
+            // 若访客手动选过壁纸（Layout 首屏脚本写入的 data-bg-wallpaper-index），首帧就用这一张，避免闪图
             var slides = getVisibleSlides();
-            var startIdx = slides.length > 1 ? Math.floor(Math.random() * slides.length) : 0;
+            var manualIdx = parseInt(document.documentElement.getAttribute('data-bg-wallpaper-index') || '-1', 10);
+            var startIdx = (manualIdx >= 0 && manualIdx < slides.length)
+                ? manualIdx
+                : (slides.length > 1 ? Math.floor(Math.random() * slides.length) : 0);
             var firstSlide = slides[startIdx];
             // .slide-item 自带 1000ms 的 opacity 过渡，首张不该吃它（它是 LCP 元素）。
             // 必须在下面加 active 之前就关掉，否则过渡已经启动了。
@@ -624,6 +650,12 @@ const wallpaperPosition = state.isFullscreenMode
     </div>
     ) : null}
 </div>
+)}
+
+{/* 背景切换面板（壁纸 / 背景视频）：必须挂在 #wallpaper-wrapper 之外，
+    否则会被壁纸容器的 overflow-hidden 裁掉。面板只复用上面的壁纸 DOM 与 #bg-player-video */}
+{(state.isWallpaperSwitchable || state.isBannerMode || state.isFullscreenMode || state.isOverlayMode) && (
+    <BackgroundSwitcher backgroundImages={backgroundImages} wallpaperPosition={wallpaperPosition} />
 )}
 
 {/* 当壁纸未渲染时，添加空的 Swup 占位容器，避免 Swup 找不到容器而回退为整页加载 */}

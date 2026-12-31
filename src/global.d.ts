@@ -91,6 +91,10 @@ declare global {
 		__floatingTOCAutoCloseInit?: boolean;
 		/** 文章列表页布局监听器守卫,确保只注册一次 */
 		__postPageInit?: boolean;
+		/** 开机动画起始时间(由 StartupScreen 内联脚本记录),用于精确计时 */
+		__startupScreenStartedAt?: number;
+		/** 开机动画初始化守卫,确保 Swup 切页重跑模块脚本时只执行一次 */
+		__startupScreenInit?: boolean;
 	}
 
 	interface MediaQueryList {

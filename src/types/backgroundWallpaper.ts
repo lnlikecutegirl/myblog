@@ -3,6 +3,12 @@ export type FullscreenWallpaperLayout = "classic" | "hero";
 export type BackgroundWallpaperConfig = {
 	mode: "banner" | "fullscreen" | "overlay" | "none"; // 壁纸模式：banner横幅模式、fullscreen全屏壁纸、overlay全屏透明覆盖模式或none纯色背景
 	playerEnable?: boolean; // 是否启用背景视频播放，默认false
+	// 页面内「背景切换」浮动面板：让访客在不重新构建的情况下切换壁纸与背景视频
+	switcher?: {
+		enable?: boolean; // 是否启用页面内背景切换面板，默认 false
+		showThumbnails?: boolean; // 面板中是否展示壁纸缩略图网格，默认 true
+		persist?: boolean; // 是否用 localStorage 记住访客的选择（桌面端/移动端分开存），默认 true
+	};
 	src:
 		| string
 		| string[]
